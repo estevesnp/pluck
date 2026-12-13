@@ -1,0 +1,17 @@
+.{
+    .name = .pluck,
+    .version = "0.0.1",
+    .dependencies = .{
+        .vaxis = .{
+            .url = "git+https://github.com/rockorager/libvaxis.git#f5d0596d10984cfecfd592e163898afa6d68c89f",
+            .hash = "vaxis-0.6.0-BWNV_EJ4DwDwfEmfTvcgB7e6caer9Q3DHVxLP7aGz7ZF",
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{
+        "src",
+        "build.zig",
+        "build.zig.zon",
+    },
+    .fingerprint = 0x888a7566ce8800bd,
+}
