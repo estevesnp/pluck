@@ -1,6 +1,8 @@
 const std = @import("std");
 const Io = std.Io;
 
+const assert = std.debug.assert;
+
 const vaxis = @import("vaxis");
 const Key = vaxis.Key;
 const TextInput = vaxis.widgets.TextInput;
@@ -75,8 +77,9 @@ pub fn run(
     try loop.start();
     defer loop.stop();
 
-    // TODO - is this what we want? maybe measure from cursor to bottom instead?
-    const height = opts.height orelse (try tty.getWinsize()).cols;
+    // TODO - is this what we want? maybe measure from cursor to bottom instead? or use a default?
+    const height = opts.height orelse (try tty.getWinsize()).rows;
+    assert(height > 0);
 
     // TODO - to get the slice from here, we will need to allocate
     // maybe create own buffer and editing operations
@@ -167,6 +170,7 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
             .style = .{ .reverse = row == state.selection },
         }, .{
             .row_offset = @intCast(row),
+            .wrap = .none,
         });
     }
 
@@ -203,6 +207,7 @@ fn rankAndSortHaystacks(
     }
 
     for (items) |haystack| {
+        // TODO - check for case sensitivity and plain (opts?)
         const rank = zf.rank(haystack, needle_buf.items, .{});
         if (rank) |r| try haystacks.append(gpa, .{ .str = haystack, .rank = r });
     }
