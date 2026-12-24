@@ -22,9 +22,14 @@ const Event = union(enum) {
 const State = struct {
     query: *TextInput,
     items: []const []const u8,
-    max_items_shown: u16,
+    prompt: []const u8,
+    height: u16,
     offset: usize = 0,
     selection: usize = 0,
+
+    fn itemsToDisplay(state: State) u16 {
+        return @min(state.height - 1, state.items.len);
+    }
 };
 
 pub fn run(
@@ -57,10 +62,11 @@ pub fn run(
     var state: State = .{
         .query = &query,
         .items = input.items,
-        .max_items_shown = height - 1,
+        .height = height,
+        .prompt = opts.prompt,
     };
 
-    const items_to_display = @min(state.max_items_shown, state.items.len);
+    const items_to_display = state.itemsToDisplay();
 
     while (true) {
         const event = try loop.nextEvent();
@@ -70,7 +76,7 @@ pub fn run(
                 if (kp.matches('c', .{ .ctrl = true })) {
                     return null;
                 } else if (kp.matches(Key.down, .{}) or kp.matches('n', .{ .ctrl = true })) {
-                    if (state.selection < items_to_display - 1) {
+                    if (items_to_display > 0 and state.selection < items_to_display - 1) {
                         state.selection += 1;
                     } else if (state.offset + items_to_display < state.items.len) {
                         state.offset += 1;
@@ -82,27 +88,28 @@ pub fn run(
                         state.offset -= 1;
                     }
                 } else if (kp.matches(Key.enter, .{})) {
-                    return try gpa.dupe(u8, state.items[state.selection + state.offset]);
+                    const idx = state.selection + state.offset;
+                    return if (idx >= state.items.len) null else try gpa.dupe(u8, state.items[idx]);
                 } else {
                     try query.update(.{ .key_press = kp });
                 }
             },
         }
 
-        try draw(&vx, &tty, state, height, opts.prompt);
+        try draw(&vx, &tty, state);
     }
 }
 
-fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State, height: u16, prompt: []const u8) !void {
+fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
     const win = vx.window();
     win.clear();
 
-    const display = win.child(.{ .height = height });
+    const display = win.child(.{ .height = state.height });
 
-    const prompt_res = display.printSegment(.{ .text = prompt }, .{});
-    state.query.draw(win.child(.{ .x_off = prompt_res.col, .height = 1 }));
+    const prompt = display.printSegment(.{ .text = state.prompt }, .{});
+    state.query.draw(win.child(.{ .x_off = prompt.col, .height = 1 }));
 
-    const items_to_display = @min(state.max_items_shown, state.items.len);
+    const items_to_display = state.itemsToDisplay();
 
     const items = display.child(.{
         .height = items_to_display,
