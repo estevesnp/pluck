@@ -6,6 +6,10 @@
             .url = "git+https://github.com/rockorager/libvaxis.git#f5d0596d10984cfecfd592e163898afa6d68c89f",
             .hash = "vaxis-0.6.0-BWNV_EJ4DwDwfEmfTvcgB7e6caer9Q3DHVxLP7aGz7ZF",
         },
+        .zf = .{
+            .url = "git+https://github.com/natecraddock/zf.git#e00f9e978b6a7126d1b35fa8ffd49b62042ad6f3",
+            .hash = "zf-0.11.0-OIRy8XCRAAB6FiMwIrtD6FqlagnFwpI6YyOu7bXeYH5J",
+        },
     },
     .minimum_zig_version = "0.17.1",
     .paths = .{

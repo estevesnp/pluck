@@ -15,13 +15,13 @@ pub fn main(init: std.process.Init) !void {
     const env_map = init.environ_map;
 
     const res = try pluck.run(io, gpa, env_map, .{ .items = &.{
-        // "foo",
-        // "bar",
-        // "baz",
-        // "foobar",
-        // "foobaz",
-        // "barbaz",
-        // "foobarbaz",
+        "foo",
+        "bar",
+        "baz",
+        "foobar",
+        "foobaz",
+        "barbaz",
+        "foobarbaz",
     } }, .{
         .height = 5,
     });

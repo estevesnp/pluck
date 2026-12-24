@@ -9,12 +9,18 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const zf = b.dependency("zf", .{
+        .target = target,
+        .optimize = optimize,
+    });
+
     const pluck_mod = b.addModule("pluck", .{
         .root_source_file = b.path("src/pluck.zig"),
         .target = target,
         .optimize = optimize,
     });
     pluck_mod.addImport("vaxis", vaxis.module("vaxis"));
+    pluck_mod.addImport("zf", zf.module("zf"));
 
     const test_exe = b.addTest(.{
         .root_module = pluck_mod,

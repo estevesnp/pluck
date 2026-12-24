@@ -5,6 +5,8 @@ const vaxis = @import("vaxis");
 const Key = vaxis.Key;
 const TextInput = vaxis.widgets.TextInput;
 
+const zf = @import("zf");
+
 pub const Input = struct {
     items: []const []const u8,
 };
@@ -21,14 +23,36 @@ const Event = union(enum) {
 
 const State = struct {
     query: *TextInput,
-    items: []const []const u8,
+    haystacks: *std.ArrayList(Haystack),
     prompt: []const u8,
     height: u16,
     offset: usize = 0,
     selection: usize = 0,
 
     fn itemsToDisplay(state: State) u16 {
-        return @min(state.height - 1, state.items.len);
+        return @min(state.height - 1, state.haystacks.items.len);
+    }
+};
+
+const Haystack = struct {
+    str: []const u8,
+    rank: f64,
+
+    fn sort(_: void, a: Haystack, b: Haystack) bool {
+        // first by rank
+        if (a.rank < b.rank) return true;
+        if (a.rank > b.rank) return false;
+
+        // then by length
+        if (a.str.len < b.str.len) return true;
+        if (a.str.len > b.str.len) return false;
+
+        // then alphabetically
+        for (a.str, 0..) |c, i| {
+            if (c < b.str[i]) return true;
+            if (c > b.str[i]) return false;
+        }
+        return false;
     }
 };
 
@@ -59,26 +83,39 @@ pub fn run(
     var query: TextInput = .init(gpa);
     defer query.deinit();
 
+    var query_buf: std.ArrayList(u8) = .empty;
+    defer query_buf.deinit(gpa);
+
+    var needle_buf: std.ArrayList([]const u8) = .empty;
+    defer needle_buf.deinit(gpa);
+
+    var haystack_buf: std.ArrayList(Haystack) = try .initCapacity(gpa, input.items.len);
+    defer haystack_buf.deinit(gpa);
+
+    for (input.items) |item|
+        try haystack_buf.append(gpa, .{ .str = item, .rank = 0 });
+
     var state: State = .{
         .query = &query,
-        .items = input.items,
+        .haystacks = &haystack_buf,
         .height = height,
         .prompt = opts.prompt,
     };
 
-    const items_to_display = state.itemsToDisplay();
-
     while (true) {
+        const query_init_len = query.buf.realLength();
+
         const event = try loop.nextEvent();
         switch (event) {
             .winsize => |ws| try vx.resize(gpa, tty.writer(), ws),
             .key_press => |kp| {
-                if (kp.matches('c', .{ .ctrl = true })) {
+                const items_to_display = state.itemsToDisplay();
+                if (kp.matches('c', .{ .ctrl = true }) or kp.matches(Key.escape, .{})) {
                     return null;
                 } else if (kp.matches(Key.down, .{}) or kp.matches('n', .{ .ctrl = true })) {
                     if (items_to_display > 0 and state.selection < items_to_display - 1) {
                         state.selection += 1;
-                    } else if (state.offset + items_to_display < state.items.len) {
+                    } else if (state.offset + items_to_display < state.haystacks.items.len) {
                         state.offset += 1;
                     }
                 } else if (kp.matches(Key.up, .{}) or kp.matches('p', .{ .ctrl = true })) {
@@ -89,11 +126,18 @@ pub fn run(
                     }
                 } else if (kp.matches(Key.enter, .{})) {
                     const idx = state.selection + state.offset;
-                    return if (idx >= state.items.len) null else try gpa.dupe(u8, state.items[idx]);
+                    if (idx >= state.haystacks.items.len) return null;
+                    return try gpa.dupe(u8, state.haystacks.items[idx].str);
                 } else {
                     try query.update(.{ .key_press = kp });
                 }
             },
+        }
+
+        if (query_init_len != query.buf.realLength()) {
+            state.offset = 0;
+            state.selection = 0;
+            try rankAndSortHaystacks(gpa, input.items, &haystack_buf, &needle_buf, &query_buf, query);
         }
 
         try draw(&vx, &tty, state);
@@ -116,9 +160,10 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
         .y_off = 1,
     });
 
-    for (state.items[state.offset..][0..items_to_display], 0..) |entry, row| {
+    for (state.haystacks.items[state.offset..][0..items_to_display], 0..) |entry, row| {
+        // TODO - hightlight
         _ = items.printSegment(.{
-            .text = entry,
+            .text = entry.str,
             .style = .{ .reverse = row == state.selection },
         }, .{
             .row_offset = @intCast(row),
@@ -126,6 +171,42 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
     }
 
     try vx.render(tty.writer());
+}
+
+/// ranks `items` into `haystacks` from `query`
+fn rankAndSortHaystacks(
+    gpa: std.mem.Allocator,
+    items: []const []const u8,
+    haystacks: *std.ArrayList(Haystack),
+    needle_buf: *std.ArrayList([]const u8),
+    query_buf: *std.ArrayList(u8),
+    query: TextInput,
+) !void {
+    haystacks.clearRetainingCapacity();
+    query_buf.clearRetainingCapacity();
+    needle_buf.clearRetainingCapacity();
+
+    const query_len = query.buf.realLength();
+    if (query_len == 0) {
+        for (items) |item|
+            try haystacks.append(gpa, .{ .str = item, .rank = 0 });
+        return;
+    }
+
+    try query_buf.ensureTotalCapacity(gpa, query_len);
+    try query_buf.appendSlice(gpa, query.buf.firstHalf());
+    try query_buf.appendSlice(gpa, query.buf.secondHalf());
+
+    var needle_it = std.mem.tokenizeScalar(u8, query_buf.items, ' ');
+    while (needle_it.next()) |needle| {
+        try needle_buf.append(gpa, needle);
+    }
+
+    for (items) |haystack| {
+        const rank = zf.rank(haystack, needle_buf.items, .{});
+        if (rank) |r| try haystacks.append(gpa, .{ .str = haystack, .rank = r });
+    }
+    std.sort.block(Haystack, haystacks.items, {}, Haystack.sort);
 }
 
 test {
