@@ -3,8 +3,8 @@
     .version = "0.0.1",
     .dependencies = .{
         .vaxis = .{
-            .url = "git+https://github.com/rockorager/libvaxis.git#f5d0596d10984cfecfd592e163898afa6d68c89f",
-            .hash = "vaxis-0.6.0-BWNV_EJ4DwDwfEmfTvcgB7e6caer9Q3DHVxLP7aGz7ZF",
+            .url = "git+https://github.com/rockorager/libvaxis.git#57da78dbd41396ed2c31fa8b9add5dc0fb68ab26",
+            .hash = "vaxis-0.6.0-BWNV_HeFFwB50aGtOrfZCbolmzma5iEFHNtPMm7DGxi5",
         },
         .zf = .{
             .url = "git+https://github.com/natecraddock/zf.git#e00f9e978b6a7126d1b35fa8ffd49b62042ad6f3",

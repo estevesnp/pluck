@@ -25,14 +25,22 @@ const Event = union(enum) {
 
 const State = struct {
     query: *TextInput,
-    haystacks: *std.ArrayList(Haystack),
+    filtered: *std.ArrayList(Haystack),
     prompt: []const u8,
     height: u16,
     offset: usize = 0,
     selection: usize = 0,
 
     fn itemsToDisplay(state: State) u16 {
-        return @min(state.height - 1, state.haystacks.items.len);
+        return @min(state.height - 1, state.filtered.items.len);
+    }
+
+    fn normalizeOffset(self: *State) void {
+        if (self.selection < self.offset) {
+            self.offset = self.selection;
+        } else if (self.filtered.items.len > 0 and self.selection >= self.offset + self.itemsToDisplay()) {
+            self.offset = self.selection - self.itemsToDisplay() + 1;
+        }
     }
 };
 
@@ -79,7 +87,7 @@ pub fn run(
 
     // TODO - is this what we want? maybe measure from cursor to bottom instead? or use a default?
     const height = opts.height orelse (try tty.getWinsize()).rows;
-    assert(height > 0);
+    assert(height > 1);
 
     // TODO - to get the slice from here, we will need to allocate
     // maybe create own buffer and editing operations
@@ -92,15 +100,15 @@ pub fn run(
     var needle_buf: std.ArrayList([]const u8) = .empty;
     defer needle_buf.deinit(gpa);
 
-    var haystack_buf: std.ArrayList(Haystack) = try .initCapacity(gpa, input.items.len);
-    defer haystack_buf.deinit(gpa);
+    var filtered: std.ArrayList(Haystack) = try .initCapacity(gpa, input.items.len);
+    defer filtered.deinit(gpa);
 
     for (input.items) |item|
-        try haystack_buf.append(gpa, .{ .str = item, .rank = 0 });
+        try filtered.append(gpa, .{ .str = item, .rank = 0 });
 
     var state: State = .{
         .query = &query,
-        .haystacks = &haystack_buf,
+        .filtered = &filtered,
         .height = height,
         .prompt = opts.prompt,
     };
@@ -110,37 +118,32 @@ pub fn run(
 
         const event = try loop.nextEvent();
         switch (event) {
+            // TODO - what to do here?
             .winsize => |ws| try vx.resize(gpa, tty.writer(), ws),
             .key_press => |kp| {
-                const items_to_display = state.itemsToDisplay();
                 if (kp.matches('c', .{ .ctrl = true }) or kp.matches(Key.escape, .{})) {
                     return null;
                 } else if (kp.matches(Key.down, .{}) or kp.matches('n', .{ .ctrl = true })) {
-                    if (items_to_display > 0 and state.selection < items_to_display - 1) {
+                    if (state.selection + 1 < state.filtered.items.len) {
                         state.selection += 1;
-                    } else if (state.offset + items_to_display < state.haystacks.items.len) {
-                        state.offset += 1;
                     }
                 } else if (kp.matches(Key.up, .{}) or kp.matches('p', .{ .ctrl = true })) {
-                    if (state.selection > 0) {
-                        state.selection -= 1;
-                    } else if (state.offset > 0) {
-                        state.offset -= 1;
-                    }
+                    state.selection -|= 1;
                 } else if (kp.matches(Key.enter, .{})) {
-                    const idx = state.selection + state.offset;
-                    if (idx >= state.haystacks.items.len) return null;
-                    return try gpa.dupe(u8, state.haystacks.items[idx].str);
+                    if (state.filtered.items.len == 0) return null;
+                    return try gpa.dupe(u8, state.filtered.items[state.selection].str);
                 } else {
                     try query.update(.{ .key_press = kp });
                 }
             },
         }
 
+        state.normalizeOffset();
+
         if (query_init_len != query.buf.realLength()) {
             state.offset = 0;
             state.selection = 0;
-            try rankAndSortHaystacks(gpa, input.items, &haystack_buf, &needle_buf, &query_buf, query);
+            try rankAndSortHaystacks(gpa, input.items, &filtered, &needle_buf, &query_buf, query);
         }
 
         try draw(&vx, &tty, state);
@@ -163,11 +166,11 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
         .y_off = 1,
     });
 
-    for (state.haystacks.items[state.offset..][0..items_to_display], 0..) |entry, row| {
+    for (state.filtered.items[state.offset..][0..items_to_display], 0..) |entry, row| {
         // TODO - hightlight
         _ = items.printSegment(.{
             .text = entry.str,
-            .style = .{ .reverse = row == state.selection },
+            .style = .{ .reverse = row + state.offset == state.selection },
         }, .{
             .row_offset = @intCast(row),
             .wrap = .none,
