@@ -15,7 +15,7 @@ pub const Input = struct {
 
 pub const Opts = struct {
     prompt: []const u8 = "> ",
-    height: ?u16 = null,
+    height: u16 = 10,
 };
 
 const Event = union(enum) {
@@ -24,23 +24,47 @@ const Event = union(enum) {
 };
 
 const State = struct {
-    query: *TextInput,
-    filtered: *std.ArrayList(Haystack),
+    query: TextInput,
+    filtered: std.ArrayList(Haystack) = .empty,
     prompt: []const u8,
     height: u16,
-    offset: usize = 0,
-    selection: usize = 0,
+    offset: usize,
+    selection: usize,
+
+    fn init(gpa: std.mem.Allocator, height: u16, prompt: []const u8) State {
+        return .{
+            .query = .init(gpa),
+            .filtered = .empty,
+
+            .height = height,
+            .prompt = prompt,
+
+            .offset = 0,
+            .selection = 0,
+        };
+    }
+
+    fn deinit(self: *State, gpa: std.mem.Allocator) void {
+        self.query.deinit();
+        self.filtered.deinit(gpa);
+    }
 
     fn itemsToDisplay(state: State) u16 {
-        return @min(state.height - 1, state.filtered.items.len);
+        return @min(state.height -| 1, state.filtered.items.len);
     }
 
     fn normalizeOffset(self: *State) void {
+        const visible = self.itemsToDisplay();
+        if (visible == 0) return;
+
         if (self.selection < self.offset) {
             self.offset = self.selection;
-        } else if (self.filtered.items.len > 0 and self.selection >= self.offset + self.itemsToDisplay()) {
-            self.offset = self.selection - self.itemsToDisplay() + 1;
+        } else if (self.selection >= self.offset + visible) {
+            self.offset = self.selection - visible + 1;
         }
+
+        // handle resizes
+        self.offset = @min(self.offset, self.filtered.items.len - visible);
     }
 };
 
@@ -85,14 +109,8 @@ pub fn run(
     try loop.start();
     defer loop.stop();
 
-    // TODO - is this what we want? maybe measure from cursor to bottom instead? or use a default?
-    const height = opts.height orelse (try tty.getWinsize()).rows;
-    assert(height > 1);
-
-    // TODO - to get the slice from here, we will need to allocate
-    // maybe create own buffer and editing operations
-    var query: TextInput = .init(gpa);
-    defer query.deinit();
+    try loop.installResizeHandler();
+    defer loop.uninstallResizeHandler();
 
     var query_buf: std.ArrayList(u8) = .empty;
     defer query_buf.deinit(gpa);
@@ -100,26 +118,22 @@ pub fn run(
     var needle_buf: std.ArrayList([]const u8) = .empty;
     defer needle_buf.deinit(gpa);
 
-    var filtered: std.ArrayList(Haystack) = try .initCapacity(gpa, input.items.len);
-    defer filtered.deinit(gpa);
+    var state: State = .init(gpa, opts.height, opts.prompt);
+    defer state.deinit(gpa);
 
+    try state.filtered.ensureTotalCapacity(gpa, input.items.len);
     for (input.items) |item|
-        try filtered.append(gpa, .{ .str = item, .rank = 0 });
-
-    var state: State = .{
-        .query = &query,
-        .filtered = &filtered,
-        .height = height,
-        .prompt = opts.prompt,
-    };
+        try state.filtered.append(gpa, .{ .str = item, .rank = 0 });
 
     while (true) {
-        const query_init_len = query.buf.realLength();
+        const query_init_len = state.query.buf.realLength();
 
         const event = try loop.nextEvent();
         switch (event) {
-            // TODO - what to do here?
-            .winsize => |ws| try vx.resize(gpa, tty.writer(), ws),
+            .winsize => |ws| {
+                try vx.resize(gpa, tty.writer(), ws);
+                state.height = @min(opts.height, ws.rows);
+            },
             .key_press => |kp| {
                 if (kp.matches('c', .{ .ctrl = true }) or kp.matches(Key.escape, .{})) {
                     return null;
@@ -133,24 +147,24 @@ pub fn run(
                     if (state.filtered.items.len == 0) return null;
                     return try gpa.dupe(u8, state.filtered.items[state.selection].str);
                 } else {
-                    try query.update(.{ .key_press = kp });
+                    try state.query.update(.{ .key_press = kp });
                 }
             },
         }
 
         state.normalizeOffset();
 
-        if (query_init_len != query.buf.realLength()) {
+        if (query_init_len != state.query.buf.realLength()) {
             state.offset = 0;
             state.selection = 0;
-            try rankAndSortHaystacks(gpa, input.items, &filtered, &needle_buf, &query_buf, query);
+            try rankAndSortHaystacks(gpa, &state, input.items, &needle_buf, &query_buf);
         }
 
-        try draw(&vx, &tty, state);
+        try draw(&vx, &tty, &state);
     }
 }
 
-fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
+fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State) !void {
     const win = vx.window();
     win.clear();
 
@@ -180,29 +194,27 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: State) !void {
     try vx.render(tty.writer());
 }
 
-/// ranks `items` into `haystacks` from `query`
 fn rankAndSortHaystacks(
     gpa: std.mem.Allocator,
+    state: *State,
     items: []const []const u8,
-    haystacks: *std.ArrayList(Haystack),
     needle_buf: *std.ArrayList([]const u8),
     query_buf: *std.ArrayList(u8),
-    query: TextInput,
 ) !void {
-    haystacks.clearRetainingCapacity();
+    state.filtered.clearRetainingCapacity();
     query_buf.clearRetainingCapacity();
     needle_buf.clearRetainingCapacity();
 
-    const query_len = query.buf.realLength();
+    const query_len = state.query.buf.realLength();
     if (query_len == 0) {
         for (items) |item|
-            try haystacks.append(gpa, .{ .str = item, .rank = 0 });
+            try state.filtered.append(gpa, .{ .str = item, .rank = 0 });
         return;
     }
 
     try query_buf.ensureTotalCapacity(gpa, query_len);
-    try query_buf.appendSlice(gpa, query.buf.firstHalf());
-    try query_buf.appendSlice(gpa, query.buf.secondHalf());
+    try query_buf.appendSlice(gpa, state.query.buf.firstHalf());
+    try query_buf.appendSlice(gpa, state.query.buf.secondHalf());
 
     var needle_it = std.mem.tokenizeScalar(u8, query_buf.items, ' ');
     while (needle_it.next()) |needle| {
@@ -212,9 +224,88 @@ fn rankAndSortHaystacks(
     for (items) |haystack| {
         // TODO - check for case sensitivity and plain (opts?)
         const rank = zf.rank(haystack, needle_buf.items, .{});
-        if (rank) |r| try haystacks.append(gpa, .{ .str = haystack, .rank = r });
+        if (rank) |r| try state.filtered.append(gpa, .{ .str = haystack, .rank = r });
     }
-    std.sort.block(Haystack, haystacks.items, {}, Haystack.sort);
+    std.sort.block(Haystack, state.filtered.items, {}, Haystack.sort);
+}
+
+test "State.normalizeOffset" {
+    const gpa = std.testing.allocator;
+
+    var state: State = .init(gpa, 0, "> ");
+    defer state.deinit(gpa);
+
+    // no change
+    {
+        try testInitState(gpa, &state, .{
+            .items = 5,
+            .height = 3,
+            .offset = 0,
+            .selection = 0,
+        });
+        state.normalizeOffset();
+        try std.testing.expectEqual(0, state.offset);
+    }
+
+    // scroll down
+    {
+        try testInitState(gpa, &state, .{
+            .items = 10,
+            .height = 4,
+            .offset = 0,
+            .selection = 4,
+        });
+        state.normalizeOffset();
+        try std.testing.expectEqual(2, state.offset);
+    }
+
+    // scroll up
+    {
+        try testInitState(gpa, &state, .{
+            .items = 10,
+            .height = 4,
+            .offset = 7,
+            .selection = 4,
+        });
+        state.normalizeOffset();
+        try std.testing.expectEqual(4, state.offset);
+    }
+
+    // window resize
+    {
+        try testInitState(gpa, &state, .{
+            .items = 10,
+            .height = 4,
+            .offset = 7,
+            .selection = 9,
+        });
+        state.normalizeOffset();
+        try std.testing.expectEqual(7, state.offset);
+
+        // grow the window while scrolled to the bottom.
+        state.height = 7;
+        state.normalizeOffset();
+        try std.testing.expectEqual(4, state.offset);
+
+        // shrink the window and keep the last entry visible.
+        state.height = 4;
+        state.normalizeOffset();
+        try std.testing.expectEqual(7, state.offset);
+    }
+}
+
+fn testInitState(
+    gpa: std.mem.Allocator,
+    state: *State,
+    opts: struct { items: usize, height: u16, offset: usize, selection: usize },
+) !void {
+    state.height = opts.height;
+    state.offset = opts.offset;
+    state.selection = opts.selection;
+
+    state.filtered.clearRetainingCapacity();
+    for (0..opts.items) |_|
+        try state.filtered.append(gpa, .{ .str = "", .rank = 0 });
 }
 
 test {
