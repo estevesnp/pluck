@@ -9,6 +9,14 @@ const TextInput = vaxis.widgets.TextInput;
 
 const zf = @import("zf");
 
+pub const Opts = struct {
+    prompt: []const u8 = "> ",
+    height: u16 = 10,
+    case_sensitive: bool = true,
+    filepath: bool = false,
+    highlight_color: u8 = 2,
+};
+
 pub const Input = union(enum) {
     slice: []const []const u8,
     queue: *Io.Queue([]const u8),
@@ -43,15 +51,10 @@ const Source = union(enum) {
         };
     }
 
-    // should only be called if Source is of type queue
+    // should only be called if Source is of type `queue`
     fn addItem(self: *Source, gpa: std.mem.Allocator, item: []const u8) !void {
         try self.queue.list.append(gpa, item);
     }
-};
-
-pub const Opts = struct {
-    prompt: []const u8 = "> ",
-    height: u16 = 10,
 };
 
 const Event = union(enum) {
@@ -63,21 +66,22 @@ const Event = union(enum) {
 const State = struct {
     query: TextInput,
     filtered: std.ArrayList(Haystack) = .empty,
-    prompt: []const u8,
     height: u16,
     offset: usize,
     selection: usize,
+    opts: Opts,
 
-    fn init(gpa: std.mem.Allocator, height: u16, prompt: []const u8) State {
+    fn init(gpa: std.mem.Allocator, height: u16, opts: Opts) State {
         return .{
             .query = .init(gpa),
             .filtered = .empty,
 
             .height = height,
-            .prompt = prompt,
 
             .offset = 0,
             .selection = 0,
+
+            .opts = opts,
         };
     }
 
@@ -102,6 +106,13 @@ const State = struct {
 
         // handle resizes
         self.offset = @min(self.offset, self.filtered.items.len - visible);
+    }
+
+    fn rankOpts(self: State) zf.RankOptions {
+        return .{
+            .case_sensitive = self.opts.case_sensitive,
+            .plain = !self.opts.filepath,
+        };
     }
 };
 
@@ -164,7 +175,7 @@ pub fn run(
     var needle_buf: std.ArrayList([]const u8) = .empty;
     defer needle_buf.deinit(gpa);
 
-    var state: State = .init(gpa, opts.height, opts.prompt);
+    var state: State = .init(gpa, opts.height, opts);
     defer state.deinit(gpa);
 
     try state.filtered.ensureTotalCapacity(gpa, source.items().len);
@@ -227,7 +238,7 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State, needles: []const []con
 
     const display = win.child(.{ .height = state.height });
 
-    const prompt = display.printSegment(.{ .text = state.prompt }, .{});
+    const prompt = display.printSegment(.{ .text = state.opts.prompt }, .{});
     state.query.draw(win.child(.{ .x_off = prompt.col, .height = 1 }));
 
     const items_to_display = state.itemsToDisplay();
@@ -239,16 +250,14 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State, needles: []const []con
 
     for (state.filtered.items[state.offset..][0..items_to_display], 0..) |haystack, row| {
         var matches_buf: [2048]usize = undefined;
-        // TODO - opts for case sensitivity and plain
-        const matches = zf.highlight(haystack.str, needles, &matches_buf, .{});
+        const matches = zf.highlight(haystack.str, needles, &matches_buf, state.rankOpts());
 
         const is_selection = row + state.offset == state.selection;
 
         var col: u16 = 0;
         var iter: HighlightIter = .init(haystack.str, matches);
         while (iter.next()) |slice| {
-            // TODO - opts for fg color
-            const fg: vaxis.Color = if (slice.highlight) .{ .index = 2 } else .default;
+            const fg: vaxis.Color = if (slice.highlight) .{ .index = state.opts.highlight_color } else .default;
             const res = items.printSegment(.{
                 .text = slice.str,
                 .style = .{ .reverse = is_selection, .fg = fg },
@@ -342,8 +351,7 @@ fn rankAndSortHaystacks(
     }
 
     for (items) |haystack| {
-        // TODO - opts for case sensitivity and plain
-        const rank = zf.rank(haystack, needle_buf.items, .{});
+        const rank = zf.rank(haystack, needle_buf.items, state.rankOpts());
         if (rank) |r| try state.filtered.append(gpa, .{ .str = haystack, .rank = r });
     }
     std.sort.block(Haystack, state.filtered.items, {}, Haystack.sort);
@@ -359,7 +367,7 @@ fn pipe(io: Io, in: *Io.Queue([]const u8), out: *vaxis.Queue(Event, 512)) !void 
 test "State.normalizeOffset" {
     const gpa = std.testing.allocator;
 
-    var state: State = .init(gpa, 0, "> ");
+    var state: State = .init(gpa, 0, .{});
     defer state.deinit(gpa);
 
     // no change

@@ -21,8 +21,8 @@ pub fn main(init: std.process.Init) !void {
     defer fut.cancel(io) catch {};
 
     const input: pluck.Input = .{
-        .queue = &queue,
-        // .slice = &.{ "foo", "bar", "baz", "foobar", "foobaz", "barbaz", "foobarbaz" },
+        // .queue = &queue,
+        .slice = &.{ "foo", "bar", "baz", "foobar", "foobaz", "barbaz", "foobarbaz" },
     };
 
     const res = try pluck.run(io, gpa, env_map, input, .{});
