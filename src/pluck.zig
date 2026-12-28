@@ -160,11 +160,11 @@ pub fn run(
             try rankAndSortHaystacks(gpa, &state, input.items, &needle_buf, &query_buf);
         }
 
-        try draw(&vx, &tty, &state);
+        try draw(&vx, &tty, &state, needle_buf.items);
     }
 }
 
-fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State) !void {
+fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State, needles: []const []const u8) !void {
     const win = vx.window();
     win.clear();
 
@@ -180,19 +180,82 @@ fn draw(vx: *vaxis.Vaxis, tty: *vaxis.Tty, state: *State) !void {
         .y_off = 1,
     });
 
-    for (state.filtered.items[state.offset..][0..items_to_display], 0..) |entry, row| {
-        // TODO - hightlight
-        _ = items.printSegment(.{
-            .text = entry.str,
-            .style = .{ .reverse = row + state.offset == state.selection },
-        }, .{
-            .row_offset = @intCast(row),
-            .wrap = .none,
-        });
+    for (state.filtered.items[state.offset..][0..items_to_display], 0..) |haystack, row| {
+        var matches_buf: [2048]usize = undefined;
+        // TODO - opts for case sensitivity and plain
+        const matches = zf.highlight(haystack.str, needles, &matches_buf, .{});
+
+        const is_selection = row + state.offset == state.selection;
+
+        var col: u16 = 0;
+        var iter: HighlightIter = .init(haystack.str, matches);
+        while (iter.next()) |slice| {
+            // TODO - opts for fg color
+            const fg: vaxis.Color = if (slice.highlight) .{ .index = 2 } else .default;
+            const res = items.printSegment(.{
+                .text = slice.str,
+                .style = .{ .reverse = is_selection, .fg = fg },
+            }, .{
+                .row_offset = @intCast(row),
+                .col_offset = col,
+                .wrap = .none,
+            });
+            col = res.col;
+
+            if (res.overflow) break;
+        }
     }
 
     try vx.render(tty.writer());
 }
+
+const HighlightIter = struct {
+    haystack: []const u8,
+    matches: []const usize,
+    highlight: bool,
+    idx: usize = 0,
+
+    const Slice = struct {
+        str: []const u8,
+        highlight: bool,
+    };
+
+    fn init(haystack: []const u8, matches: []const usize) HighlightIter {
+        const highlight = matches.len > 0 and matches[0] == 0;
+        return .{
+            .haystack = haystack,
+            .matches = matches,
+            .highlight = highlight,
+        };
+    }
+
+    fn next(self: *HighlightIter) ?Slice {
+        if (self.idx >= self.haystack.len) return null;
+
+        if (self.matches.len == 0) {
+            const rest = self.haystack[self.idx..];
+            self.idx = self.haystack.len;
+            return .{ .str = rest, .highlight = false };
+        }
+
+        var idx = self.idx;
+        while (idx < self.haystack.len) : (idx += 1) {
+            const hl = self.matches.len > 0 and self.matches[0] == idx;
+            if (hl != self.highlight) break;
+            if (hl) self.matches = self.matches[1..];
+        }
+
+        const slice: Slice = .{
+            .str = self.haystack[self.idx..idx],
+            .highlight = self.highlight,
+        };
+
+        self.idx = idx;
+        self.highlight = !self.highlight;
+
+        return slice;
+    }
+};
 
 fn rankAndSortHaystacks(
     gpa: std.mem.Allocator,
@@ -222,7 +285,7 @@ fn rankAndSortHaystacks(
     }
 
     for (items) |haystack| {
-        // TODO - check for case sensitivity and plain (opts?)
+        // TODO - opts for case sensitivity and plain
         const rank = zf.rank(haystack, needle_buf.items, .{});
         if (rank) |r| try state.filtered.append(gpa, .{ .str = haystack, .rank = r });
     }
