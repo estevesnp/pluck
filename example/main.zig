@@ -12,7 +12,6 @@ const pluck = @import("pluck");
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
-    const env_map = init.environ_map;
 
     var queue_buf: [256][]const u8 = undefined;
     var queue: Io.Queue([]const u8) = .init(&queue_buf);
@@ -25,7 +24,7 @@ pub fn main(init: std.process.Init) !void {
         .slice = &.{ "foo", "bar", "baz", "foobar", "foobaz", "barbaz", "foobarbaz" },
     };
 
-    const res = try pluck.run(io, gpa, env_map, input, .{});
+    const res = try pluck.run(io, gpa, input, .{});
     std.debug.print("{?q}\n", .{res});
 }
 

@@ -138,19 +138,16 @@ const Haystack = struct {
     }
 };
 
-pub fn run(
-    io: Io,
-    gpa: std.mem.Allocator,
-    env_map: *std.process.Environ.Map,
-    input: Input,
-    opts: Opts,
-) !?[]const u8 {
+pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u8 {
     var tty_buf: [1024]u8 = undefined;
     var tty: vaxis.Tty = try .init(io, &tty_buf);
     defer tty.deinit();
 
-    // TODO - maybe use a fake map? since no capabilities are actually used
-    var vx = try vaxis.init(io, gpa, env_map, .{});
+    // we don't need any special capabilities, so we can use an empty env map
+    var empty_env: std.process.Environ.Map = .init(gpa);
+    defer empty_env.deinit();
+
+    var vx = try vaxis.init(io, gpa, &empty_env, .{});
     defer vx.deinit(gpa, tty.writer());
 
     var loop: vaxis.Loop(Event) = .init(io, &tty, &vx);
