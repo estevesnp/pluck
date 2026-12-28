@@ -9,8 +9,44 @@ const TextInput = vaxis.widgets.TextInput;
 
 const zf = @import("zf");
 
-pub const Input = struct {
-    items: []const []const u8,
+pub const Input = union(enum) {
+    slice: []const []const u8,
+    queue: *Io.Queue([]const u8),
+    // TODO - Io.Writer with a delimiter
+};
+
+const Source = union(enum) {
+    slice: []const []const u8,
+    queue: struct {
+        queue: *Io.Queue([]const u8),
+        list: std.ArrayList([]const u8) = .empty,
+    },
+
+    fn init(input: Input) Source {
+        return switch (input) {
+            .slice => |s| .{ .slice = s },
+            .queue => |q| .{ .queue = .{ .queue = q } },
+        };
+    }
+
+    fn deinit(self: *Source, gpa: std.mem.Allocator) void {
+        switch (self.*) {
+            .slice => {},
+            .queue => |*q| q.list.deinit(gpa),
+        }
+    }
+
+    fn items(self: *const Source) []const []const u8 {
+        return switch (self.*) {
+            .slice => |s| s,
+            .queue => |q| q.list.items,
+        };
+    }
+
+    // should only be called if Source is of type queue
+    fn addItem(self: *Source, gpa: std.mem.Allocator, item: []const u8) !void {
+        try self.queue.list.append(gpa, item);
+    }
 };
 
 pub const Opts = struct {
@@ -21,6 +57,7 @@ pub const Opts = struct {
 const Event = union(enum) {
     key_press: Key,
     winsize: vaxis.Winsize,
+    new_item: []const u8,
 };
 
 const State = struct {
@@ -101,16 +138,25 @@ pub fn run(
     var tty: vaxis.Tty = try .init(io, &tty_buf);
     defer tty.deinit();
 
+    // TODO - maybe use a fake map? since no capabilities are actually used
     var vx = try vaxis.init(io, gpa, env_map, .{});
     defer vx.deinit(gpa, tty.writer());
 
     var loop: vaxis.Loop(Event) = .init(io, &tty, &vx);
-
     try loop.start();
     defer loop.stop();
 
     try loop.installResizeHandler();
     defer loop.uninstallResizeHandler();
+
+    var source: Source = .init(input);
+    defer source.deinit(gpa);
+
+    var fut = switch (source) {
+        .slice => null,
+        .queue => |q| try io.concurrent(pipe, .{ io, q.queue, &loop.queue }),
+    };
+    defer if (fut) |*f| f.cancel(io) catch {};
 
     var query_buf: std.ArrayList(u8) = .empty;
     defer query_buf.deinit(gpa);
@@ -121,20 +167,21 @@ pub fn run(
     var state: State = .init(gpa, opts.height, opts.prompt);
     defer state.deinit(gpa);
 
-    try state.filtered.ensureTotalCapacity(gpa, input.items.len);
-    for (input.items) |item|
+    try state.filtered.ensureTotalCapacity(gpa, source.items().len);
+    for (source.items()) |item|
         try state.filtered.append(gpa, .{ .str = item, .rank = 0 });
 
     while (true) {
-        const query_init_len = state.query.buf.realLength();
-
         const event = try loop.nextEvent();
         switch (event) {
             .winsize => |ws| {
                 try vx.resize(gpa, tty.writer(), ws);
                 state.height = @min(opts.height, ws.rows);
+                state.normalizeOffset();
             },
             .key_press => |kp| {
+                const query_init_len = state.query.buf.realLength();
+
                 if (kp.matches('c', .{ .ctrl = true }) or kp.matches(Key.escape, .{})) {
                     return null;
                 } else if (kp.matches(Key.down, .{}) or kp.matches('n', .{ .ctrl = true })) {
@@ -145,19 +192,29 @@ pub fn run(
                     state.selection -|= 1;
                 } else if (kp.matches(Key.enter, .{})) {
                     if (state.filtered.items.len == 0) return null;
-                    return try gpa.dupe(u8, state.filtered.items[state.selection].str);
+                    return state.filtered.items[state.selection].str;
                 } else {
                     try state.query.update(.{ .key_press = kp });
                 }
+
+                const query_updated = query_init_len != state.query.buf.realLength();
+                if (query_updated) {
+                    state.offset = 0;
+                    state.selection = 0;
+                    try rankAndSortHaystacks(gpa, &state, source.items(), &needle_buf, &query_buf);
+                } else {
+                    // selection might have moved
+                    state.normalizeOffset();
+                }
             },
-        }
-
-        state.normalizeOffset();
-
-        if (query_init_len != state.query.buf.realLength()) {
-            state.offset = 0;
-            state.selection = 0;
-            try rankAndSortHaystacks(gpa, &state, input.items, &needle_buf, &query_buf);
+            .new_item => |i| {
+                try source.addItem(gpa, i);
+                if (state.query.buf.realLength() == 0) {
+                    try state.filtered.append(gpa, .{ .str = i, .rank = 0 });
+                } else {
+                    try rankAndSortHaystacks(gpa, &state, source.items(), &needle_buf, &query_buf);
+                }
+            },
         }
 
         try draw(&vx, &tty, &state, needle_buf.items);
@@ -290,6 +347,13 @@ fn rankAndSortHaystacks(
         if (rank) |r| try state.filtered.append(gpa, .{ .str = haystack, .rank = r });
     }
     std.sort.block(Haystack, state.filtered.items, {}, Haystack.sort);
+}
+
+fn pipe(io: Io, in: *Io.Queue([]const u8), out: *vaxis.Queue(Event, 512)) !void {
+    while (true) {
+        const item = try in.getOne(io);
+        try out.push(.{ .new_item = item });
+    }
 }
 
 test "State.normalizeOffset" {
