@@ -20,5 +20,5 @@ jobs:
         with:
           version: 0.17.1
       - run: |
-          zig build test --summary all
+          zig build check test --summary all
 
