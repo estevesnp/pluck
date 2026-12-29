@@ -14,14 +14,23 @@ pub const Opts = struct {
     prompt: []const u8 = "> ",
     /// query the picker starts with
     query: []const u8 = "",
-    /// max picker height, including the prompt
-    height: u16 = 10,
+    /// picker layout
+    layout: Layout = .{ .sized = 10 },
     /// make the fuzzy algorithm respect casing
     case_sensitive: bool = true,
     /// treat the picker options as filepaths for the fuzzy matcher
     filepath: bool = false,
     /// terminal color index for matched characters (e.g.: 2 = green)
     highlight_color: u8 = 2,
+};
+
+/// picker layout
+pub const Layout = union(enum) {
+    /// sets the max height for the picker, including the prompt
+    /// asserts that `sized` >= 2
+    sized: u16,
+    /// uses the full screen height, creating an alt screen
+    fullscreen,
 };
 
 /// input source for the picker
@@ -78,13 +87,12 @@ const State = struct {
     selection: usize,
     opts: Opts,
 
-    fn init(gpa: std.mem.Allocator, height: u16, opts: Opts) State {
+    fn init(gpa: std.mem.Allocator, opts: Opts) State {
         return .{
             .query = .init(gpa),
             .filtered = .empty,
 
-            .height = height,
-
+            .height = 0, // populated on the first resize event
             .offset = 0,
             .selection = 0,
 
@@ -161,6 +169,11 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
     var vx = try vaxis.init(io, gpa, &empty_env, .{});
     defer vx.deinit(gpa, tty.writer());
 
+    switch (opts.layout) {
+        .fullscreen => try vx.enterAltScreen(tty.writer()),
+        .sized => |s| assert(s >= 2),
+    }
+
     var loop: vaxis.Loop(Event) = .init(io, &tty, &vx);
     try loop.start();
     defer loop.stop();
@@ -183,7 +196,7 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
     var needle_buf: std.ArrayList([]const u8) = .empty;
     defer needle_buf.deinit(gpa);
 
-    var state: State = .init(gpa, opts.height, opts);
+    var state: State = .init(gpa, opts);
     defer state.deinit(gpa);
 
     if (opts.query.len > 0)
@@ -196,7 +209,9 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
         switch (event) {
             .winsize => |ws| {
                 var size = ws;
-                size.rows = @min(opts.height, ws.rows);
+                if (opts.layout == .sized)
+                    size.rows = @min(opts.layout.sized, ws.rows);
+
                 try vx.resize(gpa, tty.writer(), size);
 
                 state.height = size.rows;
@@ -380,7 +395,7 @@ fn pipe(io: Io, in: *Io.Queue([]const u8), out: *vaxis.Queue(Event, 512)) !void 
 test "State.normalizeOffset" {
     const gpa = std.testing.allocator;
 
-    var state: State = .init(gpa, 0, .{});
+    var state: State = .init(gpa, .{});
     defer state.deinit(gpa);
 
     // no change

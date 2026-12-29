@@ -24,7 +24,7 @@ pub fn main(init: std.process.Init) !void {
         .slice = &.{ "foo", "bar", "baz", "foobar", "foobaz", "barbaz", "foobarbaz" },
     };
 
-    const res = try pluck.run(io, gpa, input, .{});
+    const res = try pluck.run(io, gpa, input, .{ .layout = .fullscreen });
     std.debug.print("{?q}\n", .{res});
 }
 
