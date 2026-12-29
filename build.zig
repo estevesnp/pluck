@@ -29,23 +29,27 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "test pluck");
     test_step.dependOn(&test_run.step);
 
-    const example_exe = b.addExecutable(.{
-        .name = "pluck-example",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("example/main.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{
-                .{ .name = "pluck", .module = pluck_mod },
-            },
-        }),
-    });
-    const example_run = b.addRunArtifact(example_exe);
-    example_run.addPassthruArgs();
-    const example_step = b.step("run", "run example");
-    example_step.dependOn(&example_run.step);
-
     const check_step = b.step("check", "check pluck compiles");
     check_step.dependOn(&test_exe.step);
-    check_step.dependOn(&example_exe.step);
+
+    const examples: []const []const u8 = &.{ "simple", "queue" };
+    for (examples) |example| {
+        const exe = b.addExecutable(.{
+            .name = example,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(b.fmt("examples/{s}.zig", .{example})),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{
+                    .{ .name = "pluck", .module = pluck_mod },
+                },
+            }),
+        });
+
+        const run_exe = b.addRunArtifact(exe);
+        const run_step = b.step(b.fmt("run-{s}", .{example}), "run example");
+        run_step.dependOn(&run_exe.step);
+
+        check_step.dependOn(&exe.step);
+    }
 }

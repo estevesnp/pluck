@@ -1,13 +1,9 @@
 const std = @import("std");
 const Io = std.Io;
-
-pub const std_options: std.Options = .{
-    .log_scope_levels = &.{
-        .{ .scope = .vaxis, .level = .warn },
-    },
-};
-
 const pluck = @import("pluck");
+
+/// suppress libvaxis debug and info logs
+pub const std_options = pluck.std_options;
 
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
@@ -19,12 +15,7 @@ pub fn main(init: std.process.Init) !void {
     var fut = try io.concurrent(publish, .{ io, init.arena.allocator(), &queue });
     defer fut.cancel(io) catch {};
 
-    const input: pluck.Input = .{
-        // .queue = &queue,
-        .slice = &.{ "foo", "bar", "baz", "foobar", "foobaz", "barbaz", "foobarbaz" },
-    };
-
-    const res = try pluck.run(io, gpa, input, .{ .layout = .fullscreen });
+    const res = try pluck.run(io, gpa, .{ .queue = &queue }, .{});
     std.debug.print("{?q}\n", .{res});
 }
 
@@ -33,6 +24,6 @@ fn publish(io: Io, arena: std.mem.Allocator, queue: *Io.Queue([]const u8)) !void
     while (count < 10) : (count += 1) {
         const str = try arena.print("entry-{d}", .{count});
         try queue.putOne(io, str);
-        try io.sleep(.fromSeconds(1), .real);
+        try io.sleep(.fromMilliseconds(500), .real);
     }
 }
