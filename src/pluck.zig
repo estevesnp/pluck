@@ -12,6 +12,8 @@ const zf = @import("zf");
 /// picker options
 pub const Opts = struct {
     prompt: []const u8 = "> ",
+    /// query the picker starts with
+    query: []const u8 = "",
     /// max picker height, including the prompt
     height: u16 = 10,
     /// make the fuzzy algorithm respect casing
@@ -183,6 +185,9 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
 
     var state: State = .init(gpa, opts.height, opts);
     defer state.deinit(gpa);
+
+    if (opts.query.len > 0)
+        try state.query.insertSliceAtCursor(opts.query);
 
     try state.filtered.ensureTotalCapacity(gpa, source.items().len);
     for (source.items()) |item|
