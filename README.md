@@ -1,6 +1,33 @@
 # pluck
 
-simple zig package for adding interactive pickers to cli applications
+zig package for running a simple fuzzy picker
+
+## usage
+
+first add the dependency to your `build.zig.zon`:
+
+```sh
+zig fetch --save git+https://github.com/estevesnp/pluck.git
+```
+
+then add it to `build.zig`:
+
+```zig
+const pluck = b.dependency("pluck", .{
+    .target = target,
+    .optimize = optimize,
+});
+exe.root_module.addImport("pluck", pluck.module("pluck"));
+```
+
+finally, import and use it:
+
+```zig
+const pluck = @import("pluck");
+
+const selection = try pluck.run(io, gpa, .{ .slice = &.{ "foo", "bar", "baz" } }, .{});
+std.debug.print("got selection: {?s}\n", .{selection});
+```
 
 ## dependencies
 

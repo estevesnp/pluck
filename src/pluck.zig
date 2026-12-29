@@ -9,18 +9,23 @@ const TextInput = vaxis.widgets.TextInput;
 
 const zf = @import("zf");
 
+/// picker options
 pub const Opts = struct {
     prompt: []const u8 = "> ",
+    /// max picker height, including the prompt
     height: u16 = 10,
+    /// make the fuzzy algorithm respect casing
     case_sensitive: bool = true,
+    /// treat the picker options as filepaths for the fuzzy matcher
     filepath: bool = false,
+    /// terminal color index for matched characters (e.g.: 2 = green)
     highlight_color: u8 = 2,
 };
 
+/// input source for the picker
 pub const Input = union(enum) {
     slice: []const []const u8,
     queue: *Io.Queue([]const u8),
-    // TODO - Io.Writer with a delimiter
 };
 
 const Source = union(enum) {
@@ -138,6 +143,10 @@ const Haystack = struct {
     }
 };
 
+/// run an interactive fuzzy picker
+/// `null` is returned when the picker is closed or no selection is made
+/// the returned entry borrows from the input
+/// requires `io` to have concurrent capabilities
 pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u8 {
     var tty_buf: [1024]u8 = undefined;
     var tty: vaxis.Tty = try .init(io, &tty_buf);
