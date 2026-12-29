@@ -9,6 +9,13 @@ const TextInput = vaxis.widgets.TextInput;
 
 const zf = @import("zf");
 
+/// suppress libvaxis debug and info logs
+pub const std_options: std.Options = .{
+    .log_scope_levels = &.{
+        .{ .scope = .vaxis, .level = .warn },
+    },
+};
+
 /// picker options
 pub const Opts = struct {
     prompt: []const u8 = "> ",

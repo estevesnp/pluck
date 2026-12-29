@@ -23,10 +23,19 @@ exe.root_module.addImport("pluck", pluck.module("pluck"));
 finally, import and use it:
 
 ```zig
+const std = @import("std");
 const pluck = @import("pluck");
 
-const selection = try pluck.run(io, gpa, .{ .slice = &.{ "foo", "bar", "baz" } }, .{});
-std.debug.print("got selection: {?s}\n", .{selection});
+/// suppress libvaxis debug and info logs
+pub const std_options = pluck.std_options;
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
+
+    const res = try pluck.run(io, gpa, .{ .slice = &.{ "foo", "bar", "baz" } }, .{});
+    std.debug.print("{?q}\n", .{res});
+}
 ```
 
 ## dependencies
