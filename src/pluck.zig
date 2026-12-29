@@ -189,9 +189,7 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
     if (opts.query.len > 0)
         try state.query.insertSliceAtCursor(opts.query);
 
-    try state.filtered.ensureTotalCapacity(gpa, source.items().len);
-    for (source.items()) |item|
-        try state.filtered.append(gpa, .{ .str = item, .rank = 0 });
+    try rankAndSortHaystacks(gpa, &state, source.items(), &needle_buf, &query_buf);
 
     while (true) {
         const event = try loop.nextEvent();
@@ -350,6 +348,7 @@ fn rankAndSortHaystacks(
 
     const query_len = state.query.buf.realLength();
     if (query_len == 0) {
+        try state.filtered.ensureTotalCapacity(gpa, items.len);
         for (items) |item|
             try state.filtered.append(gpa, .{ .str = item, .rank = 0 });
         return;
