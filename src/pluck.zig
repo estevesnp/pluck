@@ -192,8 +192,11 @@ pub fn run(io: Io, gpa: std.mem.Allocator, input: Input, opts: Opts) !?[]const u
         const event = try loop.nextEvent();
         switch (event) {
             .winsize => |ws| {
-                try vx.resize(gpa, tty.writer(), ws);
-                state.height = @min(opts.height, ws.rows);
+                var size = ws;
+                size.rows = @min(opts.height, ws.rows);
+                try vx.resize(gpa, tty.writer(), size);
+
+                state.height = size.rows;
                 state.normalizeOffset();
             },
             .key_press => |kp| {
